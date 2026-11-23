@@ -33,7 +33,7 @@ A [Nextflow](https://www.nextflow.io/) pipeline for preprocessing Oxford Nanopor
 | Transcript quantification | oarfish 0.13.0 | `quay.io/biocontainers/oarfish:0.13.0--hd727d2a_0` |
 | Modification pileup | modkit 0.6.4 | `quay.io/biocontainers/ont-modkit:0.6.4--h7f49ad2_0` |
 | QC | NanoComp 1.25.6 | `quay.io/biocontainers/nanocomp:1.25.6--pyhdfd78af_0` |
-| Differential analysis | DModE | `jmiedema/dmode:0.3` (Docker Hub, see below) |
+| Differential analysis | DModE | `jmiedema/dmode:0.4` (Docker Hub, see below) |
 
 Alignment settings:
 
@@ -54,7 +54,7 @@ Transcript quantification: oarfish maps the basecalled reads itself (read mode) 
 
 All tools run inside Docker containers — no manual software installation needed beyond Nextflow and the NVIDIA Container Toolkit. The CUDA toolkit does not need to be installed on the host; the Dorado container bundles everything it needs.
 
-The DModE step uses the image set by `--dmode_container` (default `jmiedema/dmode:0.3`, pulled from Docker Hub automatically). It is built from a [dmode](https://github.com/johannesmiedema/dmode) checkout with `containers/dmode.Dockerfile`. To build your own version:
+The DModE step uses the image set by `--dmode_container` (default `jmiedema/dmode:0.4`, pulled from Docker Hub automatically). It is built from a [dmode](https://github.com/johannesmiedema/dmode) checkout with `containers/dmode.Dockerfile`. To build your own version:
 
 ```bash
 git clone https://github.com/johannesmiedema/dmode.git
@@ -172,9 +172,34 @@ To run without modification calling (expression only), leave out `--mods`.
 | `--dmode_alpha_exp` | `0.01` | Alpha for differential expression |
 | `--dmode_modifications` | all | Restrict to types, e.g. `m6A,pseU` |
 | `--dmode_basic_statistics` | `true` | Also run DModE basic statistics per level (PCA, UMAP, site counts, distributions, sample correlation). Needs `--mods` |
-| `--dmode_container` | `jmiedema/dmode:0.3` | DModE container image |
+| `--dmode_container` | `jmiedema/dmode:0.4` | DModE container image |
+| `--dmode_from` | – | `--outdir` of an earlier run: rerun only DModE on its published outputs (see below) |
 
 With `--mods`, DModE runs per level the combined `diff_<level>_expression_and_modification` plus `diff_<level>_expression` and `diff_<level>_modification` on their own (and `<level>_basic_statistics`, see `--dmode_basic_statistics`); without `--mods`, only `diff_<level>_expression`. Results go to `<outdir>/dmode/<level>/`: the generated DModE metadata sheets (`counts_metadata.tsv`, `mods_metadata.tsv`) and `analysis/` with all tables and plots (with `--mods` also `<level>_basic_statistics/`). All levels are combined into one self-contained HTML report, `<outdir>/dmode/dmode_report.html`, with a page per analysis.
+
+#### Rerunning only DModE (`--dmode_from`)
+
+To repeat the DModE step of a finished run, for example with a newer DModE image or other `--dmode_*` settings, point `--dmode_from` to that run's `--outdir`. No basecalling, alignment or quantification is run, and the `work/` directory of the earlier run is not needed. DModE reads the published files of each sample:
+
+| Level | Counts | Modification table |
+|-------|--------|--------------------|
+| gene | `featureC/<sample>.featurecounts.tsv` | `modkitGenome/<sample>.genome.bed` |
+| transcript | `oarfish/<sample>.quant` | `modkitTranscriptome/<sample>.transcriptome.bed` |
+
+```bash
+nextflow run main.nf \
+  --dmode_from ./results \
+  --outdir ./results_dmode_rerun \
+  --samplesheet samples.tsv \
+  --reference_levels UHRR \
+  --genome_gtf ./refs/annotation.gtf \
+  --dmode_container jmiedema/dmode:<new tag>
+```
+
+- The samplesheet supplies the sample IDs and conditions; only the `sample` and `condition` columns are used (the `input` column may be left out). `--ref_genome` and `--ref_transcriptome` are not needed.
+- Use the same `--genome_gtf` as in the earlier run.
+- Modification tables are used when they exist for all samples of a level; if none exist, that level is analysed for expression only. Missing count files, or modification tables for only some samples, stop the run at launch.
+- Write to a new `--outdir`, so the earlier DModE results are kept. With the same directory they are overwritten (a warning is printed).
 
 ### Supported modifications (`--mods`)
 

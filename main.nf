@@ -47,6 +47,7 @@ params.dmode_alpha_mod    = 0.01
 params.dmode_alpha_exp    = 0.01
 params.dmode_modifications = false  // comma-separated, e.g. 'm6A,pseU'; default: all present
 params.dmode_basic_statistics = true // dmode <level>_basic_statistics (PCA, UMAP, site counts, ...); needs --mods
+params.dmode_from         = false   // --outdir of an earlier run: rerun only DModE on its published outputs
 
 // publish modes
 // symlinks creates (well) symlinks in the outpur dirs so the actual files are in the work dir.
@@ -117,6 +118,12 @@ if (params.help) {
       --dmode_modifications Comma-separated modification types (m6A, pseU, ...). Default: all
       --dmode_basic_statistics  Also run dmode basic statistics per level (needs --mods).
                             Default: true
+      --dmode_from          --outdir of an earlier run. Runs only DModE (and its report) on
+                            that run's published featureC/, oarfish/, modkitGenome/ and
+                            modkitTranscriptome/ files; no basecalling, alignment or
+                            quantification. Needs --samplesheet (only 'sample' and 'condition'
+                            are used), --reference_levels and --genome_gtf. Modification tables
+                            are used if present for all samples. Write to a new --outdir.
 
       --help                Display this help message.
     """
@@ -134,10 +141,14 @@ if (n_inputs == 0) {
 if (n_inputs > 1) {
     exit 1, "Use only one of --samplesheet, --pod5_dir or --ubam"
 }
-if (!params.ref_genome) {
+if (params.dmode_from && !params.samplesheet) {
+    exit 1, "--dmode_from needs --samplesheet (sample IDs and conditions of the earlier run)"
+}
+// --dmode_from only reruns DModE, which needs the GTF but neither FASTA reference
+if (!params.dmode_from && !params.ref_genome) {
     exit 1, "Reference genome not specified! Please use --ref_genome"
 }
-if (!params.ref_transcriptome) {
+if (!params.dmode_from && !params.ref_transcriptome) {
     exit 1, "Reference transcriptome not specified! Please use --ref_transcriptome"
 }
 if (!params.genome_gtf) {
@@ -180,16 +191,21 @@ if (params.samplesheet) {
     def sheet = file(params.samplesheet, checkIfExists: true)
     def lines = sheet.readLines().findAll { it.trim() && !it.startsWith('#') }
     def header = lines[0].split('\t')*.trim()*.toLowerCase()
-    ['sample', 'input'].each { col ->
+    // with --dmode_from the inputs are not read again, so 'input' is optional (and not checked)
+    (params.dmode_from ? ['sample'] : ['sample', 'input']).each { col ->
         if (!header.contains(col)) exit 1, "Samplesheet must contain a '${col}' column (tab-separated). Found: ${header}"
     }
     lines.drop(1).eachWithIndex { line, i ->
         def vals = line.split('\t', -1)*.trim()
         def row = [header, vals].transpose().collectEntries()
-        def f = file(row.input)
-        if (!f.exists()) exit 1, "Samplesheet line ${i + 2}: input '${row.input}' does not exist"
-        def type = inputType(f)
-        if (!type) exit 1, "Samplesheet line ${i + 2}: input '${row.input}' is neither a POD5 directory/.pod5 file nor a .bam file"
+        def f = null
+        def type = null
+        if (!params.dmode_from) {
+            f = file(row.input)
+            if (!f.exists()) exit 1, "Samplesheet line ${i + 2}: input '${row.input}' does not exist"
+            type = inputType(f)
+            if (!type) exit 1, "Samplesheet line ${i + 2}: input '${row.input}' is neither a POD5 directory/.pod5 file nor a .bam file"
+        }
         if (!(row.sample ==~ /[A-Za-z0-9._-]+/)) exit 1, "Samplesheet line ${i + 2}: sample '${row.sample}' may only contain letters, digits, '.', '_' and '-'"
         // conditions are passed to DModE on the command line (-r) and used in its output names
         if (row.condition && !(row.condition ==~ /[A-Za-z0-9._-]+/)) exit 1, "Samplesheet line ${i + 2}: condition '${row.condition}' may only contain letters, digits, '.', '_' and '-'"
@@ -246,6 +262,42 @@ if (params.run_dmode) {
         def bad_levels = dmode_levels - ['gene', 'transcript']
         if (bad_levels || !dmode_levels) exit 1, "--dmode_level must be 'gene', 'transcript' or 'gene,transcript'"
         run_dmode = true
+    }
+}
+
+// --dmode_from: collect the published files of the earlier run per level, checked at launch.
+// Each level gets rows [meta, counts(, modkit bed)] as the preprocessing would emit them.
+dmode_from_rows = [:]
+if (params.dmode_from) {
+    if (!run_dmode) exit 1, "--dmode_from only runs DModE, so --run_dmode must not be false"
+    def from = file(params.dmode_from)
+    if (!from.isDirectory()) exit 1, "--dmode_from '${params.dmode_from}' is not a directory (give the --outdir of the earlier run)"
+    if (file(params.outdir).toAbsolutePath().normalize() == from.toAbsolutePath().normalize()) {
+        log.warn "--outdir is the --dmode_from directory: the earlier DModE results in ${from}/dmode will be overwritten"
+    }
+    def layout = [
+        gene:       [counts: 'featureC/%s.featurecounts.tsv', bed: 'modkitGenome/%s.genome.bed'],
+        transcript: [counts: 'oarfish/%s.quant',              bed: 'modkitTranscriptome/%s.transcriptome.bed'],
+    ]
+    dmode_levels.each { level ->
+        def ids = samplesheet_rows*.id
+        def counts = ids.collect { id -> from.resolve(String.format(layout[level].counts, id)) }
+        def missing = counts.findAll { !it.exists() }
+        if (missing) exit 1, "--dmode_from: ${level}-level count files not found: ${missing*.toString()}"
+        def beds = ids.collect { id -> from.resolve(String.format(layout[level].bed, id)) }
+        def n_beds = beds.count { it.exists() }
+        if (n_beds > 0 && n_beds < beds.size()) {
+            exit 1, "--dmode_from: ${level}-level modkit tables exist only for some samples, missing: ${beds.findAll { !it.exists() }*.toString()}"
+        }
+        if (mods_enabled && n_beds == 0) {
+            exit 1, "--mods is set, but ${from} has no ${level}-level modkit tables (${layout[level].bed.replace('%s', '<sample>')})"
+        }
+        def with_mods = n_beds == beds.size()
+        log.info "DModE ${level} level from ${from}: ${ids.size()} samples, " + (with_mods ? "expression and modification" : "expression only (no modkit tables)")
+        dmode_from_rows[level] = samplesheet_rows.withIndex().collect { r, i ->
+            def meta = [id: r.id, condition: r.condition, type: null]
+            with_mods ? [meta, counts[i], beds[i]] : [meta, counts[i]]
+        }
     }
 }
 
@@ -716,124 +768,133 @@ def dmodeInput(level, ch, count_path) {
 // ---
 
 workflow {
-    // Build the input channel: [meta(id, condition, type), path]
-    if (params.samplesheet) {
-        ch_input = Channel.fromList(samplesheet_rows)
-                          .map { r -> tuple([id: r.id, condition: r.condition, type: r.type], r.path) }
-    } else {
-        ch_input = Channel.fromList(path_rows)
-                          .map { r -> tuple([id: r.id, condition: r.condition, type: r.type], r.path) }
-    }
-
-    // checkIfExists: a wrong path fails at launch, not after hours of basecalling
-    ch_ref_genome = file(params.ref_genome, checkIfExists: true)
     ch_genome_gtf = file(params.genome_gtf, checkIfExists: true)
-    ch_ref_transcriptome = file(params.ref_transcriptome, checkIfExists: true)
 
-    ch_input.view { meta, f -> "Input ${meta.type.toUpperCase()}: ${f} with ID: ${meta.id}" + (meta.condition ? " (condition: ${meta.condition})" : "") }
-
-    ch_branched = ch_input.branch { meta, f ->
-        pod5: meta.type == 'pod5'
-        bam:  meta.type == 'bam'
-    }
-
-    // 1a. Basecalling with optional modification calling (POD5 input)
-    DORADO_BASECALL(ch_branched.pod5)
-    DORADO_BASECALL.out.bam.subscribe { meta, file ->
-        def msg = "Completed Dorado Basecalling for: ${meta.id}\n  -> Output: ${params.outdir}/base/${file.name}"
-        log.info msg
-    }
-
-    // 1b. Already basecalled, unaligned BAM input: check and pass through
-    CHECK_UBAM(ch_branched.bam)
-    ch_ubam = CHECK_UBAM.out.bam.map { meta, bam, modtags, mapped ->
-        if (!mods_enabled && (modtags as int) > 0) {
-            log.warn "${meta.id}: BAM carries modification tags, but --mods is not set, so modkit pileup is skipped. Set --mods to the models used for basecalling to enable it."
+    if (params.dmode_from) {
+        // Rerun of DModE only: the counts and modkit tables come from the earlier run's outdir
+        ch_gene = Channel.fromList(dmode_from_rows.gene ?: [])
+        ch_tx   = Channel.fromList(dmode_from_rows.transcript ?: [])
+    } else {
+        // Build the input channel: [meta(id, condition, type), path]
+        if (params.samplesheet) {
+            ch_input = Channel.fromList(samplesheet_rows)
+                              .map { r -> tuple([id: r.id, condition: r.condition, type: r.type], r.path) }
+        } else {
+            ch_input = Channel.fromList(path_rows)
+                              .map { r -> tuple([id: r.id, condition: r.condition, type: r.type], r.path) }
         }
-        if ((mapped as int) > 0) {
-            log.warn "${meta.id}: BAM contains aligned reads (${mapped} of the first 1000). Reads are re-aligned; unaligned Dorado output is expected."
+
+        // checkIfExists: a wrong path fails at launch, not after hours of basecalling
+        ch_ref_genome = file(params.ref_genome, checkIfExists: true)
+        ch_ref_transcriptome = file(params.ref_transcriptome, checkIfExists: true)
+
+        ch_input.view { meta, f -> "Input ${meta.type.toUpperCase()}: ${f} with ID: ${meta.id}" + (meta.condition ? " (condition: ${meta.condition})" : "") }
+
+        ch_branched = ch_input.branch { meta, f ->
+            pod5: meta.type == 'pod5'
+            bam:  meta.type == 'bam'
         }
-        tuple(meta, bam)
-    }
 
-    ch_reads = DORADO_BASECALL.out.bam.mix(ch_ubam)
-
-    // 2. Genome alignment (always required for featureCounts)
-    MINIMAP2_ALIGN_GENOME(ch_reads, ch_ref_genome)
-    MINIMAP2_ALIGN_GENOME.out.bam_bai.subscribe { meta, bam, bai ->
-        def msg = "Completed Genome Alignment for: ${meta.id}\n  -> Output: ${params.outdir}/base/${bam.name}"
-        log.info msg
-    }
-
-    // 3. Feature counting on genome-aligned BAM files
-    FEATURECOUNTS_GENOME(MINIMAP2_ALIGN_GENOME.out.bam_bai, ch_genome_gtf)
-    FEATURECOUNTS_GENOME.out.counts.subscribe { meta, file ->
-        def msg = "Completed FeatureCounts for: ${meta.id}\n  -> Output: ${params.outdir}/featureC/${file.name}"
-        log.info msg
-        completion_log.add(msg)
-    }
-
-    // 4. Transcriptome alignment
-    MINIMAP2_ALIGN_TRANSCRIPTOME(ch_reads, ch_ref_transcriptome)
-    MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai.subscribe { meta, bam, bai ->
-        def msg = "Completed Transcriptome Alignment for: ${meta.id}\n  -> Output: ${params.outdir}/base/${bam.name}"
-        log.info msg
-    }
-
-    // 5. NanoComp comparison of the transcriptome and genome BAMs of the same sample
-    // (joined on meta so samples are paired correctly when several run in parallel)
-    NANOCOMP(MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai.join(MINIMAP2_ALIGN_GENOME.out.bam_bai))
-    NANOCOMP.out.txt.subscribe { meta, report ->
-        def msg = "Completed NanoComp QC for: ${meta.id}\n  -> Output: ${params.outdir}/nanocomp/${report.name}"
-        log.info msg
-        completion_log.add(msg)
-    }
-
-
-    // 6. Transcript quantification with oarfish (shared index, reads from the basecalled BAM)
-    OARFISH_INDEX(ch_ref_transcriptome)
-    OARFISH_QUANT(ch_reads, OARFISH_INDEX.out.index)
-    OARFISH_QUANT.out.quant.subscribe { meta, file ->
-        def msg = "Completed Oarfish Quantification for: ${meta.id}\n  -> Output: ${params.outdir}/oarfish/${file.name}"
-        log.info msg
-        completion_log.add(msg)
-    }
-
-
-    // 7. Modification pileup (only if mods were called / declared)
-    if (mods_enabled) {
-        if (!mod_threshold_flags) {
-            log.warn "No modkit code found in ${params.mod_map_file} for --mods '${params.mods}'; modkit runs without per-modification thresholds"
+        // 1a. Basecalling with optional modification calling (POD5 input)
+        DORADO_BASECALL(ch_branched.pod5)
+        DORADO_BASECALL.out.bam.subscribe { meta, file ->
+            def msg = "Completed Dorado Basecalling for: ${meta.id}\n  -> Output: ${params.outdir}/base/${file.name}"
+            log.info msg
         }
-        MODKIT_PILEUP_GENOME(MINIMAP2_ALIGN_GENOME.out.bam_bai, ch_ref_genome)
-        MODKIT_PILEUP_TRANSCRIPTOME(MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai, ch_ref_transcriptome)
 
-        // Log completion for modification steps
-        MODKIT_PILEUP_GENOME.out.bed.subscribe { meta, file ->
-            def msg = "Completed Modkit Genome Pileup for: ${meta.id}\n  -> Output: ${params.outdir}/modkitGenome/${file.name}"
+        // 1b. Already basecalled, unaligned BAM input: check and pass through
+        CHECK_UBAM(ch_branched.bam)
+        ch_ubam = CHECK_UBAM.out.bam.map { meta, bam, modtags, mapped ->
+            if (!mods_enabled && (modtags as int) > 0) {
+                log.warn "${meta.id}: BAM carries modification tags, but --mods is not set, so modkit pileup is skipped. Set --mods to the models used for basecalling to enable it."
+            }
+            if ((mapped as int) > 0) {
+                log.warn "${meta.id}: BAM contains aligned reads (${mapped} of the first 1000). Reads are re-aligned; unaligned Dorado output is expected."
+            }
+            tuple(meta, bam)
+        }
+
+        ch_reads = DORADO_BASECALL.out.bam.mix(ch_ubam)
+
+        // 2. Genome alignment (always required for featureCounts)
+        MINIMAP2_ALIGN_GENOME(ch_reads, ch_ref_genome)
+        MINIMAP2_ALIGN_GENOME.out.bam_bai.subscribe { meta, bam, bai ->
+            def msg = "Completed Genome Alignment for: ${meta.id}\n  -> Output: ${params.outdir}/base/${bam.name}"
+            log.info msg
+        }
+
+        // 3. Feature counting on genome-aligned BAM files
+        FEATURECOUNTS_GENOME(MINIMAP2_ALIGN_GENOME.out.bam_bai, ch_genome_gtf)
+        FEATURECOUNTS_GENOME.out.counts.subscribe { meta, file ->
+            def msg = "Completed FeatureCounts for: ${meta.id}\n  -> Output: ${params.outdir}/featureC/${file.name}"
             log.info msg
             completion_log.add(msg)
         }
-        MODKIT_PILEUP_TRANSCRIPTOME.out.bed.subscribe { meta, file ->
-            def msg = "Completed Modkit Transcriptome Pileup for: ${meta.id}\n  -> Output: ${params.outdir}/modkitTranscriptome/${file.name}"
+
+        // 4. Transcriptome alignment
+        MINIMAP2_ALIGN_TRANSCRIPTOME(ch_reads, ch_ref_transcriptome)
+        MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai.subscribe { meta, bam, bai ->
+            def msg = "Completed Transcriptome Alignment for: ${meta.id}\n  -> Output: ${params.outdir}/base/${bam.name}"
+            log.info msg
+        }
+
+        // 5. NanoComp comparison of the transcriptome and genome BAMs of the same sample
+        // (joined on meta so samples are paired correctly when several run in parallel)
+        NANOCOMP(MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai.join(MINIMAP2_ALIGN_GENOME.out.bam_bai))
+        NANOCOMP.out.txt.subscribe { meta, report ->
+            def msg = "Completed NanoComp QC for: ${meta.id}\n  -> Output: ${params.outdir}/nanocomp/${report.name}"
             log.info msg
             completion_log.add(msg)
         }
+
+
+        // 6. Transcript quantification with oarfish (shared index, reads from the basecalled BAM)
+        OARFISH_INDEX(ch_ref_transcriptome)
+        OARFISH_QUANT(ch_reads, OARFISH_INDEX.out.index)
+        OARFISH_QUANT.out.quant.subscribe { meta, file ->
+            def msg = "Completed Oarfish Quantification for: ${meta.id}\n  -> Output: ${params.outdir}/oarfish/${file.name}"
+            log.info msg
+            completion_log.add(msg)
+        }
+
+
+        // 7. Modification pileup (only if mods were called / declared)
+        if (mods_enabled) {
+            if (!mod_threshold_flags) {
+                log.warn "No modkit code found in ${params.mod_map_file} for --mods '${params.mods}'; modkit runs without per-modification thresholds"
+            }
+            MODKIT_PILEUP_GENOME(MINIMAP2_ALIGN_GENOME.out.bam_bai, ch_ref_genome)
+            MODKIT_PILEUP_TRANSCRIPTOME(MINIMAP2_ALIGN_TRANSCRIPTOME.out.bam_bai, ch_ref_transcriptome)
+
+            // Log completion for modification steps
+            MODKIT_PILEUP_GENOME.out.bed.subscribe { meta, file ->
+                def msg = "Completed Modkit Genome Pileup for: ${meta.id}\n  -> Output: ${params.outdir}/modkitGenome/${file.name}"
+                log.info msg
+                completion_log.add(msg)
+            }
+            MODKIT_PILEUP_TRANSCRIPTOME.out.bed.subscribe { meta, file ->
+                def msg = "Completed Modkit Transcriptome Pileup for: ${meta.id}\n  -> Output: ${params.outdir}/modkitTranscriptome/${file.name}"
+                log.info msg
+                completion_log.add(msg)
+            }
+        }
+
+        // DModE inputs per level: [meta, counts(, modkit bed)]
+        ch_gene = mods_enabled \
+            ? FEATURECOUNTS_GENOME.out.counts.join(MODKIT_PILEUP_GENOME.out.bed)
+            : FEATURECOUNTS_GENOME.out.counts
+        ch_tx = mods_enabled \
+            ? OARFISH_QUANT.out.quant.join(MODKIT_PILEUP_TRANSCRIPTOME.out.bed)
+            : OARFISH_QUANT.out.quant
     }
 
     // 8. DModE differential expression (+ modification) analysis across all samples
     if (run_dmode) {
         ch_dmode = Channel.empty()
         if (dmode_levels.contains('gene')) {
-            ch_gene = mods_enabled \
-                ? FEATURECOUNTS_GENOME.out.counts.join(MODKIT_PILEUP_GENOME.out.bed)
-                : FEATURECOUNTS_GENOME.out.counts
             ch_dmode = ch_dmode.mix(dmodeInput('gene', ch_gene, { f -> f.name }))
         }
         if (dmode_levels.contains('transcript')) {
-            ch_tx = mods_enabled \
-                ? OARFISH_QUANT.out.quant.join(MODKIT_PILEUP_TRANSCRIPTOME.out.bed)
-                : OARFISH_QUANT.out.quant
             ch_dmode = ch_dmode.mix(dmodeInput('transcript', ch_tx, { f -> f.name }))
         }
         DMODE(ch_dmode, ch_genome_gtf)

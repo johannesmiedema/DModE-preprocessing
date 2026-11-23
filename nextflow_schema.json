@@ -77,10 +77,23 @@
             "allOf": [
                 {
                     "required": [
-                        "ref_genome",
-                        "ref_transcriptome",
                         "genome_gtf"
                     ]
+                },
+                {
+                    "if": {
+                        "not": {
+                            "required": [
+                                "dmode_from"
+                            ]
+                        }
+                    },
+                    "then": {
+                        "required": [
+                            "ref_genome",
+                            "ref_transcriptome"
+                        ]
+                    }
                 }
             ]
         },
@@ -301,10 +314,17 @@
                     "default": true,
                     "description": "Also run dmode <level>_basic_statistics (PCA, UMAP, site counts, distributions, sample correlation). Needs --mods."
                 },
+                "dmode_from": {
+                    "title": "Rerun DModE only (earlier output folder)",
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output folder (--outdir) of an earlier run. Runs only DModE and its report on that run's published featureC/, oarfish/, modkitGenome/ and modkitTranscriptome/ files.",
+                    "help_text": "No basecalling, alignment or quantification is run. Needs the samplesheet (only 'sample' and 'condition' are used), reference levels and the genome GTF of the earlier run; the reference FASTA files are not needed. Modification tables are used if present for all samples. Choose a new output folder to keep the earlier DModE results."
+                },
                 "dmode_container": {
                     "title": "DModE container",
                     "type": "string",
-                    "default": "jmiedema/dmode:0.3",
+                    "default": "jmiedema/dmode:0.4",
                     "hidden": true,
                     "description": "Container image used for the DModE step."
                 }
