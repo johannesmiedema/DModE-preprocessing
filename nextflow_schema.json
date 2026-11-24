@@ -303,6 +303,14 @@
                     "default": 0.01,
                     "description": "Significance threshold for differential expression."
                 },
+                "dmode_min_freq_diff": {
+                    "title": "DModE minimum modification difference (pp)",
+                    "type": "number",
+                    "default": 10,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Minimum absolute modification frequency difference (percentage points) for a site to count as differentially modified, in addition to the modification alpha."
+                },
                 "dmode_modifications": {
                     "title": "Modification types",
                     "type": "string",
@@ -324,7 +332,7 @@
                 "dmode_container": {
                     "title": "DModE container",
                     "type": "string",
-                    "default": "jmiedema/dmode:0.4",
+                    "default": "jmiedema/dmode:0.5",
                     "hidden": true,
                     "description": "Container image used for the DModE step."
                 }

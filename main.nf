@@ -45,6 +45,7 @@ params.dmode_frequency    = 10
 params.dmode_correction   = 'SLIM'
 params.dmode_alpha_mod    = 0.01
 params.dmode_alpha_exp    = 0.01
+params.dmode_min_freq_diff = 10    // minimum |modification frequency difference| (percentage points) for a significant site
 params.dmode_modifications = false  // comma-separated, e.g. 'm6A,pseU'; default: all present
 params.dmode_basic_statistics = true // dmode <level>_basic_statistics (PCA, UMAP, site counts, ...); needs --mods
 params.dmode_from         = false   // --outdir of an earlier run: rerun only DModE on its published outputs
@@ -115,6 +116,9 @@ if (params.help) {
       --dmode_correction    'SLIM' or 'BH'. Default: SLIM
       --dmode_alpha_mod     Alpha for differential modification. Default: 0.01
       --dmode_alpha_exp     Alpha for differential expression. Default: 0.01
+      --dmode_min_freq_diff Minimum absolute modification frequency difference (percentage
+                            points) for a site to count as differentially modified, in
+                            addition to --dmode_alpha_mod. Default: 10
       --dmode_modifications Comma-separated modification types (m6A, pseU, ...). Default: all
       --dmode_basic_statistics  Also run dmode basic statistics per level (needs --mods).
                             Default: true
@@ -259,6 +263,10 @@ if (params.run_dmode) {
         }
         def unknown = reference_levels - conditions
         if (unknown) exit 1, "--reference_levels ${unknown} not found in samplesheet conditions ${conditions}"
+        def mfd = params.dmode_min_freq_diff.toString()
+        if (!mfd.isBigDecimal() || (mfd as BigDecimal) < 0 || (mfd as BigDecimal) > 100) {
+            exit 1, "--dmode_min_freq_diff must be a number between 0 and 100 (percentage points), got '${mfd}'"
+        }
         def bad_levels = dmode_levels - ['gene', 'transcript']
         if (bad_levels || !dmode_levels) exit 1, "--dmode_level must be 'gene', 'transcript' or 'gene,transcript'"
         run_dmode = true
@@ -623,6 +631,7 @@ process DMODE {
             "-f ${params.dmode_coverage}",
             "-q ${params.dmode_frequency}",
             "-v ${params.dmode_correction}",
+            "-e ${params.dmode_min_freq_diff}",
         ]
     }
     def mod_select = params.dmode_modifications \
@@ -648,7 +657,8 @@ process DMODE {
         -a ${params.dmode_alpha_mod} \\
         -f ${params.dmode_coverage} \\
         -q ${params.dmode_frequency} \\
-        -v ${params.dmode_correction} ${mod_select}
+        -v ${params.dmode_correction} \\
+        -e ${params.dmode_min_freq_diff} ${mod_select}
     """
     // Basic statistics of the modification data (PCA, UMAP, site counts, distributions,
     // sample correlation), written next to the differential analysis

@@ -33,7 +33,7 @@ A [Nextflow](https://www.nextflow.io/) pipeline for preprocessing Oxford Nanopor
 | Transcript quantification | oarfish 0.13.0 | `quay.io/biocontainers/oarfish:0.13.0--hd727d2a_0` |
 | Modification pileup | modkit 0.6.4 | `quay.io/biocontainers/ont-modkit:0.6.4--h7f49ad2_0` |
 | QC | NanoComp 1.25.6 | `quay.io/biocontainers/nanocomp:1.25.6--pyhdfd78af_0` |
-| Differential analysis | DModE | `jmiedema/dmode:0.4` (Docker Hub, see below) |
+| Differential analysis | DModE | `jmiedema/dmode:0.5` (Docker Hub, see below) |
 
 Alignment settings:
 
@@ -54,7 +54,7 @@ Transcript quantification: oarfish maps the basecalled reads itself (read mode) 
 
 All tools run inside Docker containers — no manual software installation needed beyond Nextflow and the NVIDIA Container Toolkit. The CUDA toolkit does not need to be installed on the host; the Dorado container bundles everything it needs.
 
-The DModE step uses the image set by `--dmode_container` (default `jmiedema/dmode:0.4`, pulled from Docker Hub automatically). It is built from a [dmode](https://github.com/johannesmiedema/dmode) checkout with `containers/dmode.Dockerfile`. To build your own version:
+The DModE step uses the image set by `--dmode_container` (default `jmiedema/dmode:0.5`, pulled from Docker Hub automatically). It is built from a [dmode](https://github.com/johannesmiedema/dmode) checkout with `containers/dmode.Dockerfile`. To build your own version:
 
 ```bash
 git clone https://github.com/johannesmiedema/dmode.git
@@ -170,9 +170,10 @@ To run without modification calling (expression only), leave out `--mods`.
 | `--dmode_correction` | `SLIM` | `SLIM` or `BH` |
 | `--dmode_alpha_mod` | `0.01` | Alpha for differential modification |
 | `--dmode_alpha_exp` | `0.01` | Alpha for differential expression |
+| `--dmode_min_freq_diff` | `10` | Minimum absolute modification frequency difference (percentage points) for a site to count as differentially modified, in addition to `--dmode_alpha_mod`. Applied to the significant-site tables, volcano plots and expression × modification plots |
 | `--dmode_modifications` | all | Restrict to types, e.g. `m6A,pseU` |
 | `--dmode_basic_statistics` | `true` | Also run DModE basic statistics per level (PCA, UMAP, site counts, distributions, sample correlation). Needs `--mods` |
-| `--dmode_container` | `jmiedema/dmode:0.4` | DModE container image |
+| `--dmode_container` | `jmiedema/dmode:0.5` | DModE container image |
 | `--dmode_from` | – | `--outdir` of an earlier run: rerun only DModE on its published outputs (see below) |
 
 With `--mods`, DModE runs per level the combined `diff_<level>_expression_and_modification` plus `diff_<level>_expression` and `diff_<level>_modification` on their own (and `<level>_basic_statistics`, see `--dmode_basic_statistics`); without `--mods`, only `diff_<level>_expression`. Results go to `<outdir>/dmode/<level>/`: the generated DModE metadata sheets (`counts_metadata.tsv`, `mods_metadata.tsv`) and `analysis/` with all tables and plots (with `--mods` also `<level>_basic_statistics/`). All levels are combined into one self-contained HTML report, `<outdir>/dmode/dmode_report.html`, with a page per analysis.
