@@ -294,13 +294,13 @@
                 "dmode_alpha_mod": {
                     "title": "Alpha (modification)",
                     "type": "number",
-                    "default": 0.01,
+                    "default": 0.05,
                     "description": "Significance threshold for differential modification."
                 },
                 "dmode_alpha_exp": {
                     "title": "Alpha (expression)",
                     "type": "number",
-                    "default": 0.01,
+                    "default": 0.05,
                     "description": "Significance threshold for differential expression."
                 },
                 "dmode_min_freq_diff": {
@@ -332,7 +332,7 @@
                 "dmode_container": {
                     "title": "DModE container",
                     "type": "string",
-                    "default": "jmiedema/dmode:0.5",
+                    "default": "jmiedema/dmode:0.6",
                     "hidden": true,
                     "description": "Container image used for the DModE step."
                 }

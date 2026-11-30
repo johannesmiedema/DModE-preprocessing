@@ -43,8 +43,8 @@ params.dmode_level        = 'gene,transcript'
 params.dmode_coverage     = 20
 params.dmode_frequency    = 10
 params.dmode_correction   = 'SLIM'
-params.dmode_alpha_mod    = 0.01
-params.dmode_alpha_exp    = 0.01
+params.dmode_alpha_mod    = 0.05
+params.dmode_alpha_exp    = 0.05
 params.dmode_min_freq_diff = 10    // minimum |modification frequency difference| (percentage points) for a significant site
 params.dmode_modifications = false  // comma-separated, e.g. 'm6A,pseU'; default: all present
 params.dmode_basic_statistics = true // dmode <level>_basic_statistics (PCA, UMAP, site counts, ...); needs --mods
@@ -114,8 +114,8 @@ if (params.help) {
       --dmode_coverage      Minimum site coverage. Default: 20
       --dmode_frequency     Minimum modification frequency (%). Default: 10
       --dmode_correction    'SLIM' or 'BH'. Default: SLIM
-      --dmode_alpha_mod     Alpha for differential modification. Default: 0.01
-      --dmode_alpha_exp     Alpha for differential expression. Default: 0.01
+      --dmode_alpha_mod     Alpha for differential modification. Default: 0.05
+      --dmode_alpha_exp     Alpha for differential expression. Default: 0.05
       --dmode_min_freq_diff Minimum absolute modification frequency difference (percentage
                             points) for a site to count as differentially modified, in
                             addition to --dmode_alpha_mod. Default: 10
